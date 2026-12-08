@@ -10,17 +10,10 @@ import net.minecraft.util.ActionResult;
 import net.minecraft.util.Hand;
 import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Direction;
 import net.minecraft.world.World;
-import org.joml.Vector3d;
-import org.valkyrienskies.core.api.ships.ServerShip;
-import org.valkyrienskies.mod.common.VSGameUtilsKt;
-import org.valkyrienskies.mod.common.assembly.ShipAssemblyKt;
-import org.valkyrienskies.mod.common.util.VectorConversionsMCKt;
 
-import java.util.HashSet;
-import java.util.LinkedList;
-import java.util.Queue;
-import java.util.Set;
+import java.util.*;
 
 public class SubmarineHelmBlock extends Block {
 
@@ -33,28 +26,30 @@ public class SubmarineHelmBlock extends Block {
         if (world.isClient) return ActionResult.SUCCESS;
 
         ServerWorld serverWorld = (ServerWorld) world;
-        ServerShip existingShip = VSGameUtilsKt.getShipObjectManagingPos(serverWorld, pos);
+        Set<BlockPos> subBlocks = findConnectedBlocks(serverWorld, pos, 800);
 
-        if (existingShip == null) {
-            Set<BlockPos> connectedBlocks = findConnectedBlocks(world, pos, 1500);
+        if (subBlocks.size() < 4) {
+            player.sendMessage(Text.literal("§cKam se kam 4 blocks lagakar submarine banayein!"), true);
+            return ActionResult.FAIL;
+        }
 
-            if (connectedBlocks.size() < 5) {
-                player.sendMessage(Text.literal("§cSubmarine bahut chhoti hai! Kam se kam 5 blocks lagayein."), true);
-                return ActionResult.FAIL;
-            }
-
-            ServerShip newSub = ShipAssemblyKt.createNewShipWithBlocks(pos, connectedBlocks, serverWorld);
-            SubmarineController.registerSubmarine(newSub);
-            player.sendMessage(Text.literal("§aSubmarine Assembled! (" + connectedBlocks.size() + " blocks)"), true);
-
+        // Direction decide karna: Sneak + Click se neeche (Dive), Look up/down se upar/neeche, warna aage
+        Direction moveDir;
+        if (player.isSneaking()) {
+            moveDir = Direction.DOWN;
+        } else if (player.getPitch() < -45) {
+            moveDir = Direction.UP;
+        } else if (player.getPitch() > 45) {
+            moveDir = Direction.DOWN;
         } else {
-            if (player.isSneaking()) {
-                SubmarineController.toggleDiveMode(existingShip, player);
-            } else {
-                Vector3d lookDir = VectorConversionsMCKt.toJOML(player.getRotationVector());
-                SubmarineController.applyThrust(existingShip, lookDir);
-                player.sendMessage(Text.literal("§bEngine Thrust Activated!"), true);
-            }
+            moveDir = player.getHorizontalFacing();
+        }
+
+        boolean moved = SubmarineController.moveSubmarine(serverWorld, subBlocks, moveDir, player);
+        if (moved) {
+            player.sendMessage(Text.literal("§bSubmarine Moved: " + moveDir.getName().toUpperCase()), true);
+        } else {
+            player.sendMessage(Text.literal("§cRaste mein koi block (path blocked) hai!"), true);
         }
 
         return ActionResult.SUCCESS;
@@ -70,15 +65,17 @@ public class SubmarineHelmBlock extends Block {
         while (!queue.isEmpty() && visited.size() < maxBlocks) {
             BlockPos current = queue.poll();
 
-            for (BlockPos offset : BlockPos.iterate(-1, -1, -1, 1, 1, 1)) {
-                BlockPos neighbor = current.add(offset);
+            for (Direction dir : Direction.values()) {
+                BlockPos neighbor = current.offset(dir);
                 if (!visited.contains(neighbor)) {
                     BlockState neighborState = world.getBlockState(neighbor);
-                    if (!neighborState.isAir() && neighborState.getFluidState().isEmpty() 
+                    if (!neighborState.isAir() && neighborState.getFluidState().isEmpty()
                         && neighborState.getBlock() != Blocks.BEDROCK
                         && neighborState.getBlock() != Blocks.SAND
-                        && neighborState.getBlock() != Blocks.GRAVEL) {
-                        
+                        && neighborState.getBlock() != Blocks.GRAVEL
+                        && neighborState.getBlock() != Blocks.DIRT
+                        && neighborState.getBlock() != Blocks.STONE) {
+
                         visited.add(neighbor);
                         queue.add(neighbor);
                     }
