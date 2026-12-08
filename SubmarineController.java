@@ -1,36 +1,62 @@
 package com.example.submarinemod;
 
+import net.minecraft.block.BlockState;
+import net.minecraft.block.Blocks;
 import net.minecraft.entity.player.PlayerEntity;
-import net.minecraft.text.Text;
-import org.joml.Vector3d;
-import org.valkyrienskies.core.api.ships.ServerShip;
+import net.minecraft.server.world.ServerWorld;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Direction;
+
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 
 public class SubmarineController {
-    private static final Map<Long, Boolean> isDivingMap = new HashMap<>();
 
-    public static void registerSubmarine(ServerShip ship) {
-        isDivingMap.put(ship.getId(), false);
-        ship.setBuoyantFactor(1.0); 
-    }
+    public static boolean moveSubmarine(ServerWorld world, Set<BlockPos> blocks, Direction dir, PlayerEntity player) {
+        Map<BlockPos, BlockState> savedStates = new HashMap<>();
 
-    public static void toggleDiveMode(ServerShip ship, PlayerEntity player) {
-        boolean currentlyDiving = isDivingMap.getOrDefault(ship.getId(), false);
-        boolean newState = !currentlyDiving;
-        isDivingMap.put(ship.getId(), newState);
-
-        if (newState) {
-            ship.setBuoyantFactor(0.85);
-            player.sendMessage(Text.literal("§9Ballast Tanks Filled: Diving Down..."), true);
-        } else {
-            ship.setBuoyantFactor(1.15);
-            player.sendMessage(Text.literal("§eBallast Tanks Emptied: Surfacing..."), true);
+        // 1. Check karein ki aage koi solid block (pahad/zameen) toh nahi hai
+        for (BlockPos pos : blocks) {
+            BlockPos targetPos = pos.offset(dir);
+            if (!blocks.contains(targetPos)) {
+                BlockState targetState = world.getBlockState(targetPos);
+                if (!targetState.isAir() && targetState.getFluidState().isEmpty()) {
+                    return false; // Rasta band hai
+                }
+            }
+            savedStates.put(pos, world.getBlockState(pos));
         }
+
+        // 2. Purani jagah ke blocks hatayein (agar underwater hai toh wapas water bhar dein)
+        for (BlockPos pos : blocks) {
+            boolean wasUnderwater = checkIfSurroundedByWater(world, pos, blocks);
+            world.setBlockState(pos, wasUnderwater ? Blocks.WATER.getDefaultState() : Blocks.AIR.getDefaultState(), 3);
+        }
+
+        // 3. Nayi jagah par saare blocks (Glass, Helm, etc.) lagayein
+        for (Map.Entry<BlockPos, BlockState> entry : savedStates.entrySet()) {
+            BlockPos newPos = entry.getKey().offset(dir);
+            world.setBlockState(newPos, entry.getValue(), 3);
+        }
+
+        // 4. Player ko bhi submarine ke saath aage shift karein
+        player.requestTeleport(
+            player.getX() + dir.getOffsetX(),
+            player.getY() + dir.getOffsetY(),
+            player.getZ() + dir.getOffsetZ()
+        );
+
+        return true;
     }
 
-    public static void applyThrust(ServerShip ship, Vector3d direction) {
-        Vector3d force = new Vector3d(direction.x, 0, direction.z).normalize().mul(500000.0);
-        ship.applyInvariantForce(force);
+    private static boolean checkIfSurroundedByWater(ServerWorld world, BlockPos pos, Set<BlockPos> ignoreBlocks) {
+        for (Direction d : Direction.values()) {
+            BlockPos adj = pos.offset(d);
+            if (!ignoreBlocks.contains(adj) && !world.getFluidState(adj).isEmpty()) {
+                return true;
+            }
+        }
+        return false;
     }
 }
